@@ -1,36 +1,69 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Crypto Monitor
 
-## Getting Started
+A live crypto price monitor: market table, coin detail chart, and a per-account watchlist.
 
-First, run the development server:
+## Stack
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- **Next.js 16** (App Router, Turbopack, Cache Components) + TypeScript
+- **Tailwind CSS v4**
+- **Supabase** for auth (magic link) and watchlist persistence (Postgres + RLS)
+- **CoinGecko** for market metadata and chart history (no API key required)
+- **Binance WebSocket** for live prices (no API key required)
+- **lightweight-charts** for the detail chart
+
+## Architecture
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for modules, seams and decisions, and [docs/UI-UX.md](docs/UI-UX.md) for the design and motion rules.
+
+```
+Browser
+ ├─ WS ────────► Binance feed (ExchangeFeed adapter)
+ ├─ REST ──────► /api/markets    → MarketCatalog  → CoinGecko (cached 60s)
+ ├─ REST ──────► /api/candles    → MarketCatalog  → CoinGecko (cached 5min)
+ └─ REST ──────► /api/watchlist  → WatchlistStore → Supabase (RLS)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Local setup
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Install dependencies:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+   ```bash
+   npm install
+   ```
 
-## Learn More
+2. Create `.env.local`:
 
-To learn more about Next.js, take a look at the following resources:
+   ```bash
+   NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key>
+   # Optional: raises CoinGecko rate limits
+   COINGECKO_API_KEY=
+   ```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+3. Apply the database migration: run `supabase/migrations/0001_watchlist.sql`
+   in the Supabase Dashboard (SQL Editor).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+4. Configure Auth redirect URLs (Dashboard → Authentication → URL
+   Configuration): Site URL `http://localhost:3000`, redirect
+   `http://localhost:3000/auth/callback`.
 
-## Deploy on Vercel
+5. Start the dev server:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+   ```bash
+   npm run dev
+   ```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Dev server with Turbopack |
+| `npm run build` | Production build + type check |
+| `npm run start` | Serve the production build |
+| `npm run lint` | ESLint |
+
+## Notes
+
+- Prices update over one WebSocket connection; only the affected table row re-renders.
+- The detail chart folds live ticks into its last point and refreshes history every 60s.
+- Signed-out visitors can browse markets; starring a coin prompts sign-in.

@@ -1,26 +1,52 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #0a0a0b;
+  --surface: #111113;
+  --surface-2: #18181b;
+  --border: #27272a;
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --accent: #3b82f6;
+  --up: #22c55e;
+  --down: #ef4444;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-inter);
   --font-mono: var(--font-geist-mono);
+  --color-accent: var(--accent);
+  --color-up: var(--up);
+  --color-down: var(--down);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  color-scheme: dark;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* Live price flash: a CSS transition so the next tick retargets the fade
+   instead of restarting a keyframe. Attribute is set imperatively, then removed. */
+.price-cell {
+  border-radius: 4px;
+  transition: background-color 200ms var(--ease-out);
+}
+
+.price-cell[data-flash="up"] {
+  background-color: color-mix(in srgb, var(--up) 14%, transparent);
+}
+
+.price-cell[data-flash="down"] {
+  background-color: color-mix(in srgb, var(--down) 14%, transparent);
 }
