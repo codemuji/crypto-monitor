@@ -133,9 +133,9 @@ export async function* streamCoinAnalysis(
     prompt: coinPrompt(coin),
     output: Output.object({ schema: analysisSchema }),
     temperature: 0.3,
-    // Reasoning models spend most of the budget "thinking" before answering.
-    // Low effort halved tokens and latency in measurement.
-    providerOptions: { openrouter: { reasoningEffort: "low" } },
+    // The free catalog is dominated by reasoning models. Minimal effort keeps
+    // reasoning at ~50 tokens (measured: 4s vs 13s default) while staying valid.
+    providerOptions: { openrouter: { reasoningEffort: "minimal" } },
     maxOutputTokens: 2000,
   });
 
