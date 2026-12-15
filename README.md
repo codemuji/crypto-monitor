@@ -47,6 +47,13 @@ Browser
    Configuration): Site URL `http://localhost:3000`, redirect
    `http://localhost:3000/auth/callback`.
 
+5. Point the Magic Link email template at the token-hash route so links work
+   in any browser (Authentication → Email Templates → Magic Link):
+
+   ```
+   {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email
+   ```
+
 5. Start the dev server:
 
    ```bash

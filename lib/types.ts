@@ -30,3 +30,20 @@ export type Candle = {
   /** USD price. */
   p: number;
 };
+
+export type Result<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; error: string };
+
+export type AlertDirection = "above" | "below";
+
+export type Alert = {
+  id: string;
+  coinId: string;
+  symbol: string;
+  direction: AlertDirection;
+  targetPrice: number;
+  active: boolean;
+  triggeredAt: string | null;
+  createdAt: string;
+};

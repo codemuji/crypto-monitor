@@ -12,7 +12,7 @@ export function LivePrice({ coin }: { coin: Coin }) {
 
   return (
     <div className="mt-6 flex items-baseline gap-3">
-      <span className="font-mono text-4xl font-semibold tabular-nums">
+      <span className="font-mono text-3xl font-semibold tabular-nums sm:text-4xl">
         {formatPrice(price)}
       </span>
       <span

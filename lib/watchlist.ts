@@ -1,9 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import type { WatchlistItem } from "./types";
-
-export type Result<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; error: string };
+import type { Result, WatchlistItem } from "./types";
 
 type Row = {
   id: string;

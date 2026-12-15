@@ -91,3 +91,12 @@ export function useConnectionStatus(): ConnectionStatus {
     () => "connecting" as ConnectionStatus,
   );
 }
+
+/** Low-level subscription for non-React consumers, e.g. the alert engine. */
+export function subscribeTick(coinSymbol: string, notify: () => void): () => void {
+  return subscribeToSymbol(binanceSymbol(coinSymbol), notify);
+}
+
+export function getTick(coinSymbol: string): Tick | undefined {
+  return ticks.get(binanceSymbol(coinSymbol));
+}

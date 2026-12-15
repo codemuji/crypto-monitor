@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { AlertButton } from "@/components/alert-button";
 import { CandlesChart } from "@/components/candles-chart";
 import { LivePrice } from "@/components/live-price";
 import { WatchButton } from "@/components/watch-button";
@@ -31,7 +32,7 @@ async function CoinDetail({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <>
-      <header className="mt-6 flex items-center gap-3">
+      <header className="mt-6 flex flex-wrap items-center gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={coin.imageUrl}
@@ -44,6 +45,7 @@ async function CoinDetail({ params }: { params: Promise<{ id: string }> }) {
           <div className="flex items-center gap-1">
             <h1 className="text-2xl font-semibold tracking-tight">{coin.name}</h1>
             <WatchButton coinId={coin.id} symbol={coin.symbol} />
+            <AlertButton coinId={coin.id} symbol={coin.symbol} price={coin.price} />
           </div>
           <p className="text-sm uppercase text-[var(--text-muted)]">{coin.symbol}</p>
         </div>

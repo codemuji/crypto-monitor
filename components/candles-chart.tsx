@@ -43,8 +43,7 @@ export function CandlesChart({
     if (!el) return;
 
     const chart = createChart(el, {
-      width: el.clientWidth,
-      height: 320,
+      autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
         textColor: "#a1a1aa",
@@ -73,13 +72,7 @@ export function CandlesChart({
     chartRef.current = chart;
     seriesRef.current = series;
 
-    const observer = new ResizeObserver(() => {
-      chart.applyOptions({ width: el.clientWidth });
-    });
-    observer.observe(el);
-
     return () => {
-      observer.disconnect();
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -153,7 +146,7 @@ export function CandlesChart({
       </div>
 
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
-        <div ref={containerRef} className="w-full" />
+        <div ref={containerRef} className="h-64 w-full sm:h-80" />
       </div>
 
       {failed && (
