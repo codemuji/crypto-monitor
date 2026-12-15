@@ -41,6 +41,8 @@ export type Alert = {
   id: string;
   coinId: string;
   symbol: string;
+  /** Resolved Binance USDT pair (e.g. "BTCUSDT"); null on pre-migration rows. */
+  binancePair: string | null;
   direction: AlertDirection;
   targetPrice: number;
   active: boolean;

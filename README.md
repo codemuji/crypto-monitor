@@ -16,11 +16,13 @@ A live crypto price monitor: market table, coin detail chart, and a per-account 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for modules, seams and decisions, and [docs/UI-UX.md](docs/UI-UX.md) for the design and motion rules.
 
 ```
-Browser
- ├─ WS ────────► Binance feed (ExchangeFeed adapter)
+Browser                          Scheduler (~1/min)
+ ├─ WS ────────► Binance feed       └─ GET /api/cron/alerts ──► AlertEvaluator
  ├─ REST ──────► /api/markets    → MarketCatalog  → CoinGecko (cached 60s)
  ├─ REST ──────► /api/candles    → MarketCatalog  → CoinGecko (cached 5min)
- └─ REST ──────► /api/watchlist  → WatchlistStore → Supabase (RLS)
+ ├─ REST ──────► /api/watchlist  → WatchlistStore → Supabase (RLS)
+ ├─ REST ──────► /api/alerts     → AlertStore     → Supabase (RLS)
+ └─ REST ──────► /api/analysis   → MarketAnalyst  → OpenRouter (rate-limited)
 ```
 
 ## Local setup
@@ -36,12 +38,17 @@ Browser
    ```bash
    NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key>
+   SUPABASE_SERVICE_ROLE_KEY=<service role key>   # server only, cron alerts
+   CRON_SECRET=<random string>                    # bearer for /api/cron/alerts
    # Optional: raises CoinGecko rate limits
    COINGECKO_API_KEY=
+   # Optional: enables AI market analysis on coin pages
+   OPENROUTER_KEY=
    ```
 
-3. Apply the database migration: run `supabase/migrations/0001_watchlist.sql`
-   in the Supabase Dashboard (SQL Editor).
+3. Apply the database migrations: run `supabase/migrations/0001_watchlist.sql`,
+   `0002_alerts.sql` and `0003_alerts_server_eval.sql` in the Supabase
+   Dashboard (SQL Editor). 0003 must run before alert creation works.
 
 4. Configure Auth redirect URLs (Dashboard → Authentication → URL
    Configuration): Site URL `http://localhost:3000`, redirect
@@ -59,6 +66,20 @@ Browser
    ```bash
    npm run dev
    ```
+
+## Price alerts
+
+Alerts fire two ways: in the browser while a tab is open (instant toast +
+browser notification), and server-side via `GET /api/cron/alerts`, which an
+external scheduler should hit about once a minute:
+
+```
+curl -H "Authorization: Bearer $CRON_SECRET" https://<app>/api/cron/alerts
+```
+
+Any scheduler works — cron-job.org, a GitHub Actions cron, Supabase pg_cron.
+(Vercel Cron on the Hobby plan only allows daily runs, too slow for alerts.)
+Without a scheduler, alerts still work whenever the app is open.
 
 ## Scripts
 

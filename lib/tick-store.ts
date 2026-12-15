@@ -100,3 +100,16 @@ export function subscribeTick(coinSymbol: string, notify: () => void): () => voi
 export function getTick(coinSymbol: string): Tick | undefined {
   return ticks.get(binanceSymbol(coinSymbol));
 }
+
+/**
+ * Pair-level subscription for the alert engine. Alerts carry a resolved
+ * exchange pair ("BTCUSDT") rather than a coin symbol, since the SYMBOLUSDT
+ * guess doesn't hold for every coin.
+ */
+export function subscribePair(pair: string, notify: () => void): () => void {
+  return subscribeToSymbol(pair, notify);
+}
+
+export function getPair(pair: string): Tick | undefined {
+  return ticks.get(pair);
+}

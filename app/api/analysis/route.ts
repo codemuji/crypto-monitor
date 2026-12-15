@@ -1,6 +1,18 @@
 import { streamCoinAnalysis } from "@/lib/market-analyst";
+import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
+  // Each uncached analysis is a paid upstream call; cap per client IP.
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+  const limit = rateLimit(`analysis:${ip}`);
+  if (!limit.ok) {
+    return Response.json(
+      { error: "Rate limit exceeded, try again later" },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } },
+    );
+  }
+
   let body: { coinId?: unknown };
   try {
     body = await request.json();

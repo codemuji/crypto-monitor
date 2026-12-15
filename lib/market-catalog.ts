@@ -34,8 +34,37 @@ function apiHeaders(): Record<string, string> | undefined {
   return apiKey ? { "x-cg-demo-api-key": apiKey } : undefined;
 }
 
+const RETRY_DELAYS_MS = [500, 1500];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * CoinGecko calls retry 429s, 5xx and network errors with backoff. Honors
+ * Retry-After when the API sends one (capped so a hostile header can't stall
+ * a request). After the last attempt the response/error propagates as before.
+ */
 async function coingecko(path: string): Promise<Response> {
-  return fetch(`${COINGECKO_BASE}${path}`, { headers: apiHeaders() });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(`${COINGECKO_BASE}${path}`, {
+        headers: apiHeaders(),
+      });
+      const retryable = res.status === 429 || res.status >= 500;
+      if (!retryable || attempt >= RETRY_DELAYS_MS.length) return res;
+
+      const retryAfter = Number(res.headers.get("retry-after"));
+      const delay =
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 5000)
+          : RETRY_DELAYS_MS[attempt];
+      await sleep(delay);
+    } catch (err) {
+      if (attempt >= RETRY_DELAYS_MS.length) throw err;
+      await sleep(RETRY_DELAYS_MS[attempt]);
+    }
+  }
 }
 
 /**

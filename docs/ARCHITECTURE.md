@@ -7,9 +7,12 @@ Crypto price monitor: Next.js (App Router) + Tailwind, deployed on Vercel, accou
 ```
 Browser (Next.js app)
  ├─ WS ────────► Exchange feed (Binance first; Coinbase/Kraken behind the same seam)
- ├─ REST ──────► /api/markets    → MarketCatalog   → CoinGecko (cached 60s)
+ ├─ REST ──────► /api/markets    → MarketCatalog   → CoinGecko (cached 60s, retried)
  ├─ REST ──────► /api/watchlist  → WatchlistStore  → Supabase Postgres
+ ├─ REST ──────► /api/alerts     → AlertStore      → Supabase Postgres
+ ├─ REST ──────► /api/analysis   → MarketAnalyst   → OpenRouter (rate-limited per IP)
  ├─ REST ──────► /api/candles    → MarketCatalog   → CoinGecko market_chart (cached 5min)
+ ├─ Cron ──────► /api/cron/alerts → AlertEvaluator → Binance REST + Supabase (service role)
  └─ Auth ──────► Supabase Auth
 ```
 
@@ -83,6 +86,15 @@ reorder(coinIds: string[]): Promise<void>;
 
 **Hides:** the Supabase client, resolving the authenticated user, optimistic updates with rollback, and `sort_order` bookkeeping.
 
+### AlertStore (client) + AlertEvaluator (server)
+
+Two engines share one rule (`shouldTrigger` in `lib/alert-rules.ts`):
+
+- **Client** (`lib/alerts-store.ts`): subscribes to ticks for each active alert's resolved `binance_pair`, fires a toast + browser notification, deactivates the row. Only runs while a tab is open.
+- **Server** (`lib/alert-eval.ts`, behind `GET /api/cron/alerts`): an external scheduler hits the route with `Authorization: Bearer $CRON_SECRET`; it reads all active alerts via the service-role client, fetches Binance prices in one batched call, applies the same crossing rule against the stored `last_price`, and marks crossed alerts `active=false, triggered_at=now`.
+
+**Hides:** which exchange pairs exist (`resolveUsdtPair` in `lib/binance-markets.ts`, cached `exchangeInfo`), how alerts persist, and how the scheduler is wired. Alerts store `binance_pair` resolved at creation so neither engine relies on the `SYMBOLUSDT` guess — coins with no Binance USDT market are rejected at creation instead of silently never firing.
+
 ### Auth (thin)
 
 ```ts
@@ -121,16 +133,21 @@ create policy "own rows" on watchlist_items
   with check (user_id = auth.uid());
 ```
 
+Alerts follow the same RLS pattern, plus `binance_pair` (resolved at creation) and `last_price` (crossing baseline for the cron evaluator) — see `supabase/migrations/0002_alerts.sql` and `0003_alerts_server_eval.sql`.
+
 ## Routes
 
 | Route | Module | Notes |
 |---|---|---|
-| `GET /api/markets` | MarketCatalog | cached 60s |
+| `GET /api/markets` | MarketCatalog | cached 60s, retries 429/5xx |
 | `GET /api/candles?id=&days=` | MarketCatalog | cached 5min |
 | `GET/POST/PATCH/DELETE /api/watchlist` | WatchlistStore | auth required |
+| `GET/POST/PATCH/DELETE /api/alerts` | AlertStore | auth required; POST resolves the Binance pair |
+| `POST /api/analysis` | MarketAnalyst | streams NDJSON; 10 req / 5 min per IP |
+| `GET /api/cron/alerts` | AlertEvaluator | `Authorization: Bearer $CRON_SECRET`; meant for a ~1/min scheduler |
 | `/` | UI | redirect to `/dashboard` or `/login` |
 | `/dashboard` | UI | watchlist table |
-| `/coin/[id]` | UI | detail + chart |
+| `/coin/[id]` | UI | detail + chart + AI analysis |
 | `/login` | UI | magic-link auth |
 
 ## Tick flow
@@ -147,14 +164,21 @@ WS message → BinanceFeed normalizes → TickStore.set(tick)
 - **No server-side WS hub.** The browser connects to the exchange directly; revisit when server-side alerts exist.
 - **No ORM.** Supabase client plus SQL migrations is enough.
 - **Detail chart from CoinGecko `market_chart`** (cached 5min) for MVP, not exchange klines: one provider, no symbol-mapping problem. Swap if quota hurts.
-- **Alerts, portfolio, news are explicitly out of scope** for v1.
+- **Alerts shipped post-v1** as two engines sharing `shouldTrigger`: client-side ticks while a tab is open, plus a cron route for when it isn't. The cron needs an external scheduler — Vercel Cron on Hobby only allows daily runs, so use cron-job.org, GitHub Actions, or Supabase pg_cron for ~1/min.
+- **Alert crossing, not level.** An alert fires when price crosses the target; sitting beyond it never fires. `last_price` on the row gives the server engine the same baseline semantics as the client.
+- **In-memory rate limit on `/api/analysis`.** Per-instance on serverless — a speed bump, not a guarantee. Upgrade to a shared store if abuse shows up.
+- **Service-role key stays server-only** in `lib/supabase/admin.ts`, used solely by the cron evaluator which has no user session.
+- **Portfolio, news are explicitly out of scope** for now.
 
 ## Environment
 
 ```
-COINGECKO_API_KEY=            # server only
+COINGECKO_API_KEY=            # server only, optional
+OPENROUTER_KEY=               # server only, AI analysis
 NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SERVICE_ROLE_KEY=    # server only, cron alert evaluator (bypasses RLS)
+CRON_SECRET=                  # bearer token for /api/cron/alerts
 ```
 
 ## Build order

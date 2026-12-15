@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { binanceSymbol } from "./exchange-feed";
 import { shouldTrigger } from "./alert-rules";
 import { formatPrice } from "./format";
-import { getTick, subscribeTick } from "./tick-store";
+import { getPair, subscribePair } from "./tick-store";
 import type { Alert, AlertDirection } from "./types";
 
 /**
@@ -24,6 +25,14 @@ const listeners = new Set<() => void>();
 const lastPrices = new Map<string, number>();
 const watched = new Map<string, () => void>();
 
+/**
+ * The exchange pair an alert listens to: the pair resolved at creation, or
+ * the SYMBOLUSDT guess for rows created before pairs were stored.
+ */
+function pairOf(alert: Alert): string {
+  return alert.binancePair ?? binanceSymbol(alert.symbol);
+}
+
 function notify() {
   listeners.forEach((listener) => listener());
 }
@@ -35,22 +44,22 @@ function subscribe(listener: () => void) {
 
 function syncSubscriptions() {
   const needed = new Set(
-    (alerts ?? []).filter((alert) => alert.active).map((alert) => alert.symbol),
+    (alerts ?? []).filter((alert) => alert.active).map(pairOf),
   );
 
-  for (const symbol of needed) {
-    if (watched.has(symbol)) continue;
+  for (const pair of needed) {
+    if (watched.has(pair)) continue;
     watched.set(
-      symbol,
-      subscribeTick(symbol, () => evaluate(symbol)),
+      pair,
+      subscribePair(pair, () => evaluate(pair)),
     );
   }
 
-  for (const [symbol, unsubscribe] of watched) {
-    if (needed.has(symbol)) continue;
+  for (const [pair, unsubscribe] of watched) {
+    if (needed.has(pair)) continue;
     unsubscribe();
-    watched.delete(symbol);
-    lastPrices.delete(symbol);
+    watched.delete(pair);
+    lastPrices.delete(pair);
   }
 }
 
@@ -89,17 +98,17 @@ function fire(alert: Alert, price: number) {
   }
 }
 
-function evaluate(symbol: string) {
-  const tick = getTick(symbol);
+function evaluate(pair: string) {
+  const tick = getPair(pair);
   if (!tick) return;
 
-  const previous = lastPrices.get(symbol) ?? null;
-  lastPrices.set(symbol, tick.price);
+  const previous = lastPrices.get(pair) ?? null;
+  lastPrices.set(pair, tick.price);
 
   if (previous === null) return;
 
   for (const alert of alerts ?? []) {
-    if (!alert.active || alert.symbol !== symbol) continue;
+    if (!alert.active || pairOf(alert) !== pair) continue;
     if (!shouldTrigger(previous, tick.price, alert.direction, alert.targetPrice)) {
       continue;
     }
@@ -161,6 +170,7 @@ export function useAlerts() {
         id: tempId,
         coinId: input.coinId,
         symbol: input.symbol,
+        binancePair: null,
         direction: input.direction,
         targetPrice: input.targetPrice,
         active: true,
@@ -179,13 +189,20 @@ export function useAlerts() {
           router.push("/login");
           return;
         }
-        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw new Error(body?.error ?? `Request failed (${res.status})`);
+        }
 
         const saved = (await res.json()) as Alert;
         replace((alerts ?? []).map((a) => (a.id === tempId ? saved : a)));
-      } catch {
+      } catch (err) {
         replace((alerts ?? []).filter((a) => a.id !== tempId));
-        toast.error("Could not create alert");
+        toast.error(
+          err instanceof Error ? err.message : "Could not create alert",
+        );
       }
     },
     [router],
