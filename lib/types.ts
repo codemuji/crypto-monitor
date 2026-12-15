@@ -47,3 +47,20 @@ export type Alert = {
   triggeredAt: string | null;
   createdAt: string;
 };
+
+export type AnalysisSignal = { label: string; detail: string };
+
+export type SuggestedAlert = {
+  direction: AlertDirection;
+  price: number;
+  reason: string;
+};
+
+export type MarketAnalysis = {
+  summary: string;
+  signals: AnalysisSignal[];
+  risks: string[];
+  suggestedAlerts: SuggestedAlert[];
+  generatedAt: string;
+  model: string;
+};

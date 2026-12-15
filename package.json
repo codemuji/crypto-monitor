@@ -10,13 +10,16 @@
     "test": "node --test lib/alert-rules.test.ts"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.105",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
+    "ai": "^7.1.5",
     "lightweight-charts": "^5.4.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "sonner": "^2.0.8"
+    "sonner": "^2.0.8",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

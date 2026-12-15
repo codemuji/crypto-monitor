@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { AiAnalysis } from "@/components/ai-analysis";
 import { AlertButton } from "@/components/alert-button";
 import { CandlesChart } from "@/components/candles-chart";
 import { LivePrice } from "@/components/live-price";
@@ -54,6 +55,8 @@ async function CoinDetail({ params }: { params: Promise<{ id: string }> }) {
       <LivePrice coin={coin} />
 
       <CandlesChart coinId={coin.id} symbol={coin.symbol} />
+
+      <AiAnalysis coinId={coin.id} symbol={coin.symbol} />
 
       <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Stat label="Market cap" value={`$${formatCompact(coin.marketCap)}`} />
