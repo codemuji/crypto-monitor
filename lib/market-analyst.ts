@@ -1,9 +1,12 @@
-import { cacheLife } from "next/cache";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { generateText, Output } from "ai";
+import { Output, streamText } from "ai";
 import { z } from "zod";
 import { getCoin } from "./market-catalog";
-import type { Coin, MarketAnalysis } from "./types";
+import type {
+  Coin,
+  MarketAnalysis,
+  PartialAnalysis,
+} from "./types";
 
 const MODEL = process.env.OPENROUTER_MODEL ?? "meta/muse-ember-1.1:free";
 
@@ -26,6 +29,16 @@ const analysisSchema = z.object({
     )
     .max(3),
 });
+
+export type AnalysisEvent =
+  | { type: "partial"; analysis: PartialAnalysis }
+  | { type: "final"; analysis: MarketAnalysis }
+  | { type: "error"; message: string };
+
+// Best-effort cache per server instance (the previous `use cache` equivalent,
+// since a stream cannot be cached as a whole).
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const cache = new Map<string, { at: number; analysis: MarketAnalysis }>();
 
 function openrouter() {
   const apiKey = process.env.OPENROUTER_KEY ?? process.env.OPENROUTER_API_KEY;
@@ -72,29 +85,10 @@ Rules:
   use direction "above" only for levels above the current price, "below" only for levels below it.
 - Keep it short: at most 3 sentences of summary, 3 signals, 3 risks, 3 alerts.`;
 
-export async function analyzeCoin(coinId: string): Promise<MarketAnalysis | null> {
-  "use cache";
-  cacheLife({ stale: 120, revalidate: 300, expire: 900 });
-
-  const coin = await getCoin(coinId);
-  if (!coin) return null;
-
-  const { output, usage } = await generateText({
-    model: openrouter()(MODEL),
-    system: SYSTEM,
-    prompt: coinPrompt(coin),
-    output: Output.object({ schema: analysisSchema }),
-    temperature: 0.3,
-    // Reasoning models spend most of the budget "thinking" before answering.
-    // Low effort halved tokens and latency in measurement.
-    providerOptions: { openrouter: { reasoningEffort: "low" } },
-    maxOutputTokens: 2000,
-  });
-
-  console.log(
-    `[analysis] ${coinId}: ${usage.totalTokens} tokens, ${usage.outputTokenDetails.reasoningTokens ?? 0} reasoning, model ${MODEL}`,
-  );
-
+function finalize(
+  output: z.infer<typeof analysisSchema>,
+  coin: Coin,
+): MarketAnalysis {
   // Deterministic guard: never suggest an alert on the wrong side of the price.
   const suggestedAlerts = output.suggestedAlerts
     .filter((alert) =>
@@ -112,4 +106,50 @@ export async function analyzeCoin(coinId: string): Promise<MarketAnalysis | null
     generatedAt: new Date().toISOString(),
     model: MODEL,
   };
+}
+
+/**
+ * Streams one coin's analysis: partial objects as the model writes them, then
+ * the validated final object (or an error event).
+ */
+export async function* streamCoinAnalysis(
+  coinId: string,
+): AsyncGenerator<AnalysisEvent> {
+  const cached = cache.get(coinId);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    yield { type: "final", analysis: cached.analysis };
+    return;
+  }
+
+  const coin = await getCoin(coinId);
+  if (!coin) {
+    yield { type: "error", message: "Unknown coin" };
+    return;
+  }
+
+  const result = streamText({
+    model: openrouter()(MODEL),
+    system: SYSTEM,
+    prompt: coinPrompt(coin),
+    output: Output.object({ schema: analysisSchema }),
+    temperature: 0.3,
+    // Reasoning models spend most of the budget "thinking" before answering.
+    // Low effort halved tokens and latency in measurement.
+    providerOptions: { openrouter: { reasoningEffort: "low" } },
+    maxOutputTokens: 2000,
+  });
+
+  for await (const partial of result.partialOutputStream) {
+    yield { type: "partial", analysis: partial as PartialAnalysis };
+  }
+
+  const output = await result.output;
+  const usage = await result.usage;
+  console.log(
+    `[analysis] ${coinId}: ${usage.totalTokens} tokens, ${usage.outputTokenDetails.reasoningTokens ?? 0} reasoning, model ${MODEL}`,
+  );
+
+  const analysis = finalize(output, coin);
+  cache.set(coinId, { at: Date.now(), analysis });
+  yield { type: "final", analysis };
 }

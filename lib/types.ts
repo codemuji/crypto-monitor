@@ -64,3 +64,15 @@ export type MarketAnalysis = {
   generatedAt: string;
   model: string;
 };
+
+/** Deep-partial shape emitted while the model is still generating. */
+export type PartialAnalysis = {
+  summary?: string;
+  signals?: { label?: string; detail?: string }[];
+  risks?: string[];
+  suggestedAlerts?: {
+    direction?: AlertDirection;
+    price?: number;
+    reason?: string;
+  }[];
+};

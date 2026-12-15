@@ -3,13 +3,18 @@
 import { useState } from "react";
 import { useAlerts } from "@/lib/alerts-store";
 import { formatPrice } from "@/lib/format";
-import type { MarketAnalysis } from "@/lib/types";
+import type { MarketAnalysis, PartialAnalysis } from "@/lib/types";
 
 type State =
   | { status: "idle" }
-  | { status: "loading" }
-  | { status: "error"; message: string }
-  | { status: "ready"; analysis: MarketAnalysis };
+  | { status: "streaming"; analysis: PartialAnalysis }
+  | { status: "ready"; analysis: MarketAnalysis }
+  | { status: "error"; message: string };
+
+type StreamEvent =
+  | { type: "partial"; analysis: PartialAnalysis }
+  | { type: "final"; analysis: MarketAnalysis }
+  | { type: "error"; message: string };
 
 export function AiAnalysis({ coinId, symbol }: { coinId: string; symbol: string }) {
   const { create } = useAlerts();
@@ -17,18 +22,50 @@ export function AiAnalysis({ coinId, symbol }: { coinId: string; symbol: string 
   const [created, setCreated] = useState<Set<string>>(new Set());
 
   async function run() {
-    setState({ status: "loading" });
+    setState({ status: "streaming", analysis: {} });
+
     try {
       const res = await fetch("/api/analysis", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ coinId }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => null);
         throw new Error(data?.error ?? `Request failed (${res.status})`);
       }
-      setState({ status: "ready", analysis: data as MarketAnalysis });
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finished = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let newline = buffer.indexOf("\n");
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf("\n");
+          if (!line) continue;
+
+          const event = JSON.parse(line) as StreamEvent;
+          if (event.type === "partial") {
+            setState({ status: "streaming", analysis: event.analysis });
+          } else if (event.type === "final") {
+            setState({ status: "ready", analysis: event.analysis });
+            finished = true;
+          } else if (event.type === "error") {
+            throw new Error(event.message);
+          }
+        }
+      }
+
+      if (!finished) throw new Error("Stream ended unexpectedly");
     } catch (err) {
       setState({
         status: "error",
@@ -42,24 +79,37 @@ export function AiAnalysis({ coinId, symbol }: { coinId: string; symbol: string 
     setCreated((prev) => new Set(prev).add(key));
   }
 
+  const streaming = state.status === "streaming";
+  const analysis =
+    state.status === "streaming" || state.status === "ready"
+      ? state.analysis
+      : null;
+  const complete = state.status === "ready" ? state.analysis : null;
+
   return (
     <section className="mt-8 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-medium">AI analysis</h2>
-          {state.status === "ready" && (
+          {complete && (
             <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
-              {state.analysis.model}
+              {complete.model}
+            </span>
+          )}
+          {streaming && (
+            <span className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+              streaming
             </span>
           )}
         </div>
         <button
           type="button"
           onClick={() => void run()}
-          disabled={state.status === "loading"}
+          disabled={streaming}
           className="h-8 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
         >
-          {state.status === "loading" ? "Analyzing…" : state.status === "ready" ? "Re-analyze" : "Analyze"}
+          {streaming ? "Analyzing…" : complete ? "Re-analyze" : "Analyze"}
         </button>
       </div>
 
@@ -69,7 +119,7 @@ export function AiAnalysis({ coinId, symbol }: { coinId: string; symbol: string 
         </p>
       )}
 
-      {state.status === "loading" && (
+      {streaming && !analysis?.summary && (
         <div className="mt-4 space-y-2" aria-busy="true">
           <div className="h-3 w-full animate-pulse rounded bg-[var(--surface-2)]" />
           <div className="h-3 w-4/5 animate-pulse rounded bg-[var(--surface-2)]" />
@@ -83,14 +133,16 @@ export function AiAnalysis({ coinId, symbol }: { coinId: string; symbol: string 
         </p>
       )}
 
-      {state.status === "ready" && (
+      {analysis && (
         <div className="mt-3 space-y-4">
-          <p className="text-sm leading-relaxed">{state.analysis.summary}</p>
+          {analysis.summary && (
+            <p className="text-sm leading-relaxed">{analysis.summary}</p>
+          )}
 
-          {state.analysis.signals.length > 0 && (
+          {analysis.signals && analysis.signals.length > 0 && (
             <ul className="space-y-1.5">
-              {state.analysis.signals.map((signal) => (
-                <li key={signal.label} className="text-sm">
+              {analysis.signals.map((signal, i) => (
+                <li key={i} className="text-sm">
                   <span className="font-medium">{signal.label}: </span>
                   <span className="text-[var(--text-muted)]">{signal.detail}</span>
                 </li>
@@ -98,24 +150,24 @@ export function AiAnalysis({ coinId, symbol }: { coinId: string; symbol: string 
             </ul>
           )}
 
-          {state.analysis.risks.length > 0 && (
+          {analysis.risks && analysis.risks.length > 0 && (
             <div>
               <p className="text-xs uppercase tracking-wider text-[var(--text-muted)]">Risks</p>
               <ul className="mt-1 list-inside list-disc text-sm text-[var(--text-muted)]">
-                {state.analysis.risks.map((risk) => (
-                  <li key={risk}>{risk}</li>
+                {analysis.risks.map((risk, i) => (
+                  <li key={i}>{risk}</li>
                 ))}
               </ul>
             </div>
           )}
 
-          {state.analysis.suggestedAlerts.length > 0 && (
+          {complete && complete.suggestedAlerts.length > 0 && (
             <div>
               <p className="text-xs uppercase tracking-wider text-[var(--text-muted)]">
                 Suggested alerts
               </p>
               <ul className="mt-2 flex flex-wrap gap-2">
-                {state.analysis.suggestedAlerts.map((alert) => {
+                {complete.suggestedAlerts.map((alert) => {
                   const key = `${alert.direction}-${alert.price}`;
                   const done = created.has(key);
                   return (
@@ -137,9 +189,11 @@ export function AiAnalysis({ coinId, symbol }: { coinId: string; symbol: string 
             </div>
           )}
 
-          <p className="text-xs text-[var(--text-muted)]">
-            AI-generated analysis, not financial advice. It can be wrong.
-          </p>
+          {complete && (
+            <p className="text-xs text-[var(--text-muted)]">
+              AI-generated analysis, not financial advice. It can be wrong.
+            </p>
+          )}
         </div>
       )}
     </section>
