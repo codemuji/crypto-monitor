@@ -79,16 +79,21 @@ export async function analyzeCoin(coinId: string): Promise<MarketAnalysis | null
   const coin = await getCoin(coinId);
   if (!coin) return null;
 
-  const { output } = await generateText({
+  const { output, usage } = await generateText({
     model: openrouter()(MODEL),
     system: SYSTEM,
     prompt: coinPrompt(coin),
     output: Output.object({ schema: analysisSchema }),
     temperature: 0.3,
-    // Reasoning models spend most of the budget "thinking" before answering;
-    // too small a cap truncates the JSON mid-object.
-    maxOutputTokens: 4000,
+    // Reasoning models spend most of the budget "thinking" before answering.
+    // Low effort halved tokens and latency in measurement.
+    providerOptions: { openrouter: { reasoningEffort: "low" } },
+    maxOutputTokens: 2000,
   });
+
+  console.log(
+    `[analysis] ${coinId}: ${usage.totalTokens} tokens, ${usage.outputTokenDetails.reasoningTokens ?? 0} reasoning, model ${MODEL}`,
+  );
 
   // Deterministic guard: never suggest an alert on the wrong side of the price.
   const suggestedAlerts = output.suggestedAlerts
