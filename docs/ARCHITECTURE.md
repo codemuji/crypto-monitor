@@ -98,10 +98,17 @@ Two engines share one rule (`shouldTrigger` in `lib/alert-rules.ts`):
 ### Auth (thin)
 
 ```ts
-getUser(): Promise<User | null>;
-signInWithOtp(email: string): Promise<void>;
+signIn(email, password): Promise<AuthState>;   // server actions
+signUp(email, password): Promise<AuthState>;
+requestReset(email): Promise<AuthState>;
+updatePassword(password): Promise<AuthState>;
+sendMagicLink(email): Promise<AuthState>;      // fallback
 signOut(): Promise<void>;
 ```
+
+Password is the primary credential; magic link stays as a fallback so accounts created before passwords existed are never locked out. Every action returns `{ message, tone, field? }` so the form puts the error under the offending input, and Supabase error codes are mapped to human copy instead of being shown raw.
+
+`/auth/confirm` verifies either shape of email link: `token_hash` + `type` (our templates — works in any browser because no PKCE verifier cookie is needed) or `code` (default templates that bounce through `/auth/v1/verify`). For `type=recovery` it lands on `/auth/set-password`, which requires the recovery session `/auth/confirm` just created and is a blocking route by design.
 
 Deliberately thin: it is mostly Supabase glue. If it grows past forwarding, it becomes a real module.
 
@@ -145,10 +152,12 @@ Alerts follow the same RLS pattern, plus `binance_pair` (resolved at creation) a
 | `GET/POST/PATCH/DELETE /api/alerts` | AlertStore | auth required; POST resolves the Binance pair |
 | `POST /api/analysis` | MarketAnalyst | streams NDJSON; 10 req / 5 min per IP |
 | `GET /api/cron/alerts` | AlertEvaluator | `Authorization: Bearer $CRON_SECRET`; meant for a ~1/min scheduler |
-| `/` | UI | redirect to `/dashboard` or `/login` |
-| `/dashboard` | UI | watchlist table |
+| `/` | UI | redirect to `/dashboard` |
+| `/dashboard` | UI | markets table |
 | `/coin/[id]` | UI | detail + chart + AI analysis |
-| `/login` | UI | magic-link auth |
+| `/login` | UI | password sign-in, sign-up, reset request, magic-link fallback |
+| `/auth/confirm` | Auth | verifies `token_hash` or a PKCE `code`; recovery lands on set-password |
+| `/auth/set-password` | UI | requires the recovery session; blocking route |
 
 ## Tick flow
 
@@ -168,6 +177,9 @@ WS message → BinanceFeed normalizes → TickStore.set(tick)
 - **Alert crossing, not level.** An alert fires when price crosses the target; sitting beyond it never fires. `last_price` on the row gives the server engine the same baseline semantics as the client.
 - **In-memory rate limit on `/api/analysis`.** Per-instance on serverless — a speed bump, not a guarantee. Upgrade to a shared store if abuse shows up.
 - **Service-role key stays server-only** in `lib/supabase/admin.ts`, used solely by the cron evaluator which has no user session.
+- **Password first, magic link second.** Password sign-in removes the round trip through email. The link stays because Supabase's built-in sender allows 2 emails/hour project-wide (that is why the magic-link flow felt slow) and because accounts created before passwords existed must not be locked out.
+- **No email confirmation.** Sign-up returns a session immediately and sends nothing, so the email cap never touches the happy path. The trade is that a typo'd address creates an account whose owner can never reset it, which is why the reset flow has to be solid.
+- **Gmail SMTP for reset mail.** A `vercel.app` host cannot be domain-verified (Resend needs DNS), and the built-in provider is capped at 2/hour. Reset-only volume is tiny, so a Gmail app password is sufficient; revisit when a real domain exists.
 - **Portfolio, news are explicitly out of scope** for now.
 
 ## Environment
