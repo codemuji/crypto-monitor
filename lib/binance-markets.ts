@@ -59,7 +59,23 @@ export async function resolveUsdtPair(
   return byBase?.symbol ?? null;
 }
 
-/** Latest prices for a set of Binance pairs, keyed by pair symbol. */
+type PriceRow = { symbol: string; price: string };
+
+function collect(prices: Map<string, number>, rows: PriceRow[]) {
+  for (const row of rows) {
+    const price = Number(row.price);
+    if (Number.isFinite(price)) prices.set(row.symbol, price);
+  }
+}
+
+/**
+ * Latest prices for a set of Binance pairs, keyed by pair symbol. Pairs that
+ * no longer trade are omitted rather than failing the call.
+ *
+ * The batch endpoint rejects the whole request (400, -1121 "Invalid symbol")
+ * when any one pair is delisted, so a single dead alert would otherwise stop
+ * every other alert from evaluating. On 400 we retry one pair at a time.
+ */
 export async function fetchPrices(
   pairs: string[],
 ): Promise<Map<string, number>> {
@@ -71,13 +87,21 @@ export async function fetchPrices(
     const res = await fetch(
       `${BINANCE_API}/ticker/price?symbols=${encodeURIComponent(JSON.stringify(chunk))}`,
     );
-    if (!res.ok) {
+
+    if (res.ok) {
+      collect(prices, (await res.json()) as PriceRow[]);
+      continue;
+    }
+    if (res.status !== 400) {
       throw new Error(`Binance ticker responded ${res.status}`);
     }
-    const data = (await res.json()) as { symbol: string; price: string }[];
-    for (const row of data) {
-      const price = Number(row.price);
-      if (Number.isFinite(price)) prices.set(row.symbol, price);
+
+    for (const pair of chunk) {
+      const single = await fetch(
+        `${BINANCE_API}/ticker/price?symbol=${encodeURIComponent(pair)}`,
+      );
+      if (!single.ok) continue; // delisted: the evaluator reports it as skipped
+      collect(prices, [(await single.json()) as PriceRow]);
     }
   }
 
